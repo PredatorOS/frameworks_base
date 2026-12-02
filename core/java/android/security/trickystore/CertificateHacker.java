@@ -124,13 +124,10 @@ public final class CertificateHacker {
 
             String algorithm = leaf.getPublicKey().getAlgorithm();
             KeyBoxManager keyboxManager = TrickyStoreService.getInstance().getKeyBoxManager();
-            KeyBoxManager.KeyBox keybox = keyboxManager.getKeybox(algorithm);
+            KeyBoxManager.KeyBox keybox = keyboxManager.getKeyboxForLeaf(algorithm);
+
             if (keybox == null) {
-                String alternate = "EC".equalsIgnoreCase(algorithm) ? "RSA" : "EC";
-                keybox = keyboxManager.getKeybox(alternate);
-            }
-            if (keybox == null) {
-                Log.e(TAG, "No issuer keybox for subject algorithm: " + algorithm);
+                Log.e(TAG, "No keybox for algorithm: " + algorithm);
                 return chain;
             }
 
@@ -159,18 +156,9 @@ public final class CertificateHacker {
                 leafHolder.getSubjectPublicKeyInfo()
             );
 
-            String issuerAlgorithm = keybox.keyPair.getPrivate().getAlgorithm();
-            String signatureAlgorithm;
-            if ("EC".equalsIgnoreCase(issuerAlgorithm)) {
-                signatureAlgorithm = "SHA256withECDSA";
-            } else if ("RSA".equalsIgnoreCase(issuerAlgorithm)) {
-                signatureAlgorithm = "SHA256withRSA";
-            } else {
-                Log.e(TAG, "Unsupported issuer signing algorithm: " + issuerAlgorithm);
-                return chain;
-            }
             ContentSigner signer = createBCSigner(
-                    signatureAlgorithm, keybox.keyPair.getPrivate());
+                signatureAlgorithm(leaf.getSigAlgName(), keybox.algorithm),
+                keybox.keyPair.getPrivate());
 
             Extension hackedExtension = hackAttestExtension(
                 originalRootOfTrust, vector, encodables, attestationIdOverrides, packages);
@@ -213,6 +201,20 @@ public final class CertificateHacker {
             Log.e(TAG, "Failed to hack certificate chain", e);
             return chain;
         }
+    }
+
+    /**
+     * The leaf's own signature algorithm when it fits the keybox key, otherwise the
+     * default for that key. They differ when an EC-only or RSA-only keybox signs the
+     * other algorithm's leaf, and an EC key can't produce an RSA signature.
+     */
+    private static String signatureAlgorithm(String leafSigAlg, String keyboxAlgorithm) {
+        final boolean ec = "EC".equals(keyboxAlgorithm);
+        if (leafSigAlg != null) {
+            final String upper = leafSigAlg.toUpperCase(java.util.Locale.ROOT);
+            if (ec ? upper.contains("ECDSA") : upper.contains("RSA")) return leafSigAlg;
+        }
+        return ec ? "SHA256withECDSA" : "SHA256withRSA";
     }
 
     private static ContentSigner createBCSigner(String algorithm, PrivateKey privateKey) throws Exception {

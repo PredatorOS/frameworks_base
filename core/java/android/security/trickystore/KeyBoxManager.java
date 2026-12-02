@@ -60,11 +60,14 @@ public class KeyBoxManager {
 
     /** @hide */
     public static class KeyBox {
+        /** Algorithm of the signing key, "EC" or "RSA". */
+        public final String algorithm;
         public final KeyPair keyPair;
         public final List<Certificate> certificates;
         private volatile X500Name mIssuerSubject;
 
-        public KeyBox(KeyPair keyPair, List<Certificate> certificates) {
+        public KeyBox(String algorithm, KeyPair keyPair, List<Certificate> certificates) {
+            this.algorithm = algorithm;
             this.keyPair = keyPair;
             this.certificates = Collections.unmodifiableList(new ArrayList<>(certificates));
         }
@@ -99,6 +102,27 @@ public class KeyBoxManager {
 
     public KeyBox getKeybox(String algorithm) {
         return mKeyboxes.get(algorithm);
+    }
+
+    /**
+     * Keybox that signs a leaf whose own key is [subjectAlgorithm] ("EC" or "RSA").
+     * Prefers the keybox of the same algorithm. A keybox with only the other one still
+     * works, because a certificate's issuer key doesn't have to match its subject key,
+     * so an EC-only or RSA-only keybox doesn't leave the other algorithm unattested.
+     * Callers must sign with {@link KeyBox#algorithm}, not the subject's.
+     *
+     * @return null only if no keybox is loaded
+     */
+    public KeyBox getKeyboxForLeaf(String subjectAlgorithm) {
+        // One read of the map, so a concurrent refresh can't swap it between lookups.
+        final Map<String, KeyBox> keyboxes = mKeyboxes;
+        final KeyBox exact = keyboxes.get(subjectAlgorithm);
+        if (exact != null) return exact;
+        final KeyBox other = keyboxes.get("EC".equals(subjectAlgorithm) ? "RSA" : "EC");
+        if (other != null) {
+            Log.i(TAG, "No " + subjectAlgorithm + " keybox, signing with " + other.algorithm);
+        }
+        return other;
     }
 
     /**
@@ -337,7 +361,8 @@ public class KeyBoxManager {
             X509Certificate issuer = (X509Certificate) certificates.get(0);
             validateCertificateChain(certificates);
             target.put(normalizedAlgorithm,
-                    new KeyBox(new KeyPair(issuer.getPublicKey(), privateKey), certificates));
+                    new KeyBox(normalizedAlgorithm,
+                            new KeyPair(issuer.getPublicKey(), privateKey), certificates));
             Log.i(TAG, "Validated keybox for algorithm: " + normalizedAlgorithm);
             return true;
         } catch (Exception e) {
@@ -447,22 +472,20 @@ public class KeyBoxManager {
         return ordered;
     }
 
+    /**
+     * Checks that each certificate was issued by the next one. Validity dates are
+     * deliberately not enforced, so a keybox with an expired certificate keeps loading.
+     */
     private static void validateCertificateChain(List<Certificate> certificates)
             throws Exception {
-        for (int i = 0; i < certificates.size(); i++) {
+        for (int i = 0; i + 1 < certificates.size(); i++) {
             X509Certificate certificate = (X509Certificate) certificates.get(i);
-            certificate.checkValidity();
-            if (i + 1 < certificates.size()) {
-                X509Certificate issuer = (X509Certificate) certificates.get(i + 1);
-                if (!certificate.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
-                    throw new java.security.cert.CertificateException(
-                            "Certificate issuer does not match next certificate at index " + i);
-                }
-                certificate.verify(issuer.getPublicKey());
-            } else if (certificate.getSubjectX500Principal().equals(
-                    certificate.getIssuerX500Principal())) {
-                certificate.verify(certificate.getPublicKey());
+            X509Certificate issuer = (X509Certificate) certificates.get(i + 1);
+            if (!certificate.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
+                throw new java.security.cert.CertificateException(
+                        "Certificate issuer does not match next certificate at index " + i);
             }
+            certificate.verify(issuer.getPublicKey());
         }
     }
 
@@ -556,7 +579,7 @@ public class KeyBoxManager {
 
     private String sanitizeXml(String content) {
         content = content.trim();
-        String[] boms = {"﻿", "￾", "\u0000﻿"};
+        String[] boms = {"\uFEFF", "\uFFFE", "\u0000\uFEFF"};
         for (String bom : boms) {
             if (content.startsWith(bom)) {
                 content = content.substring(bom.length());

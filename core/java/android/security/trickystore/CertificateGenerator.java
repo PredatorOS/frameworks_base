@@ -146,17 +146,10 @@ public final class CertificateGenerator {
             Log.e(TAG, "Requested algorithm differs from generated key material");
             return null;
         }
-        KeyBoxManager.KeyBox keybox = keyboxManager.getKeybox(algorithm);
+        KeyBoxManager.KeyBox keybox = keyboxManager.getKeyboxForLeaf(algorithm);
+
         if (keybox == null) {
-            // An X.509 issuer's key algorithm need not match the subject's key type.
-            String alternate = "EC".equals(algorithm) ? "RSA" : "EC";
-            keybox = keyboxManager.getKeybox(alternate);
-            if (keybox != null) {
-                Log.i(TAG, "Using " + alternate + " issuer for " + algorithm + " subject");
-            }
-        }
-        if (keybox == null) {
-            Log.e(TAG, "No suitable issuer keybox for " + algorithm);
+            Log.e(TAG, "No keybox found for algorithm: " + algorithm);
             return null;
         }
 
@@ -211,18 +204,12 @@ public final class CertificateGenerator {
         }
         builder.addExtension(buildAttestExtension(params, securityLevel, uid));
 
-        String issuerAlgorithm = keybox.keyPair.getPrivate().getAlgorithm();
-        String sigAlg;
-        if ("EC".equalsIgnoreCase(issuerAlgorithm)) {
-            sigAlg = "SHA256withECDSA";
-        } else if ("RSA".equalsIgnoreCase(issuerAlgorithm)) {
-            sigAlg = "SHA256withRSA";
-        } else {
-            throw new java.security.InvalidKeyException(
-                    "Unsupported issuer signing key algorithm: " + issuerAlgorithm);
-        }
+        // Sign for the keybox's key, which is not the leaf's when the keybox only has the
+        // other algorithm (see KeyBoxManager.getKeyboxForLeaf()).
+        boolean ecIssuer = "EC".equals(keybox.algorithm);
+        String sigAlg = ecIssuer ? "SHA256withECDSA" : "SHA256withRSA";
         JcaContentSignerBuilder signerBuilder = new JcaContentSignerBuilder(sigAlg);
-        if ("EC".equalsIgnoreCase(issuerAlgorithm)) {
+        if (ecIssuer) {
             signerBuilder.setProvider(BC_PROVIDER);
         }
         ContentSigner signer = signerBuilder.build(keybox.keyPair.getPrivate());

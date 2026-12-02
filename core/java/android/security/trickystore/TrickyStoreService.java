@@ -315,6 +315,11 @@ public class TrickyStoreService {
             return;
         }
         try {
+            if (!isValidKeyboxXml(xml)) {
+                mLastKeyboxFingerprint = null;
+                Log.e(TAG, "Keybox XML failed structural validation (missing keys or identifier)");
+                return;
+            }
             if (ENABLE_REVOCATION_CHECK) {
                 checkKeyboxRevocation(xml);
             }
@@ -335,6 +340,32 @@ public class TrickyStoreService {
             mLastKeyboxFingerprint = null;
             Log.e(TAG, "Failed to update keybox", e);
         }
+    }
+
+    // KeyBoxManager accepts algorithm="ec", single quotes and extra attributes, so the
+    // structural pre-check has to as well.
+    private static final java.util.regex.Pattern KEY_ECDSA = java.util.regex.Pattern.compile(
+            "<Key\\s[^>]*?algorithm\\s*=\\s*[\"'](?:ecdsa|ec)[\"']",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern KEY_RSA = java.util.regex.Pattern.compile(
+            "<Key\\s[^>]*?algorithm\\s*=\\s*[\"']rsa[\"']",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private boolean isValidKeyboxXml(String xml) {
+        boolean hasEcdsa = KEY_ECDSA.matcher(xml).find();
+        boolean hasRsa = KEY_RSA.matcher(xml).find();
+        boolean hasId = xml.contains("<serial>") || xml.contains("DeviceID");
+        if (!hasEcdsa && !hasRsa) {
+            Log.e(TAG, "Keybox validation failed: no ECDSA or RSA key block found");
+            return false;
+        }
+        if (!hasId) {
+            Log.e(TAG, "Keybox validation failed: no identifier field (serial/DeviceID)");
+            return false;
+        }
+        if (!hasEcdsa) Log.w(TAG, "Keybox warning: missing ECDSA key block");
+        if (!hasRsa)   Log.w(TAG, "Keybox warning: missing RSA key block");
+        return true;
     }
 
     private static String sha256(String text) {
