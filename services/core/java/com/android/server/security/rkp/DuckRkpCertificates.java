@@ -45,10 +45,16 @@ final class DuckRkpCertificates {
     static Result verify(KeyPair key, byte[] response) throws Exception {
         List<DataItem> outer = array(decode(response));
         if (outer.size() == 1 && outer.get(0) instanceof Array) outer = array(outer.get(0));
-        if (outer.size() != 2) throw new IllegalArgumentException("Invalid certificate response");
+        if (outer.size() != 2) {
+            throw new IllegalArgumentException(
+                    "Invalid certificate response (size=" + outer.size() + ")");
+        }
         byte[] shared = bytes(outer.get(0));
         List<X509Certificate> chosen = null;
+        int uniqueCount = 0;
+        int totalCerts = 0;
         for (DataItem item : array(outer.get(1))) {
+            uniqueCount++;
             byte[] unique = bytes(item);
             if (unique.length + shared.length > DuckRkpCbor.LIMIT) {
                 throw new IllegalArgumentException("Certificate chain too large");
@@ -57,6 +63,7 @@ final class DuckRkpCertificates {
             combined.write(unique);
             combined.write(shared);
             List<X509Certificate> certificates = parse(combined.toByteArray());
+            totalCerts += certificates.size();
             for (X509Certificate certificate : certificates) {
                 if (Arrays.equals(certificate.getPublicKey().getEncoded(),
                         key.getPublic().getEncoded())) {
@@ -65,7 +72,10 @@ final class DuckRkpCertificates {
                 }
             }
         }
-        if (chosen == null) throw new IllegalArgumentException("No certificate matches the key");
+        if (chosen == null) {
+            throw new IllegalArgumentException("No certificate matches the key (chains="
+                    + uniqueCount + ", certs=" + totalCerts + ")");
+        }
         long expiresAt = validate(chosen);
         StringBuilder xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
                 .append("<AndroidAttestation><NumberOfKeyboxes>1</NumberOfKeyboxes>")
@@ -92,12 +102,17 @@ final class DuckRkpCertificates {
                 int previous = input.available();
                 X509Certificate certificate = (X509Certificate) factory.generateCertificate(input);
                 if (input.available() >= previous || result.size() >= 16 || !unique.add(certificate)) {
-                    throw new IllegalArgumentException("Invalid certificate collection");
+                    throw new IllegalArgumentException("Invalid certificate collection (parsed="
+                            + result.size() + ", rem=" + input.available()
+                            + ", prev=" + previous + ")");
                 }
                 result.add(certificate);
             }
         }
-        if (result.size() < 2) throw new IllegalArgumentException("Incomplete certificate chain");
+        if (result.size() < 2) {
+            throw new IllegalArgumentException(
+                    "Incomplete certificate chain (size=" + result.size() + ")");
+        }
         return result;
     }
 
@@ -125,29 +140,40 @@ final class DuckRkpCertificates {
                 if (parent != null) throw new IllegalArgumentException("Ambiguous issuer");
                 parent = candidate;
             }
-            if (parent == null) throw new IllegalArgumentException("Missing issuer");
+            if (parent == null) {
+                throw new IllegalArgumentException("Missing issuer for "
+                        + current.getSubjectX500Principal() + " (issuer="
+                        + current.getIssuerX500Principal() + ", certs=" + certificates.size() + ")");
+            }
             current = parent;
         }
         if (path.size() != certificates.size()) {
-            throw new IllegalArgumentException("Unrelated certificates");
+            throw new IllegalArgumentException("Unrelated certificates (path=" + path.size()
+                    + ", total=" + certificates.size() + ")");
         }
         return path;
     }
 
     static long validate(List<X509Certificate> path) throws Exception {
         if (path.size() < 2 || path.size() > 16) {
-            throw new IllegalArgumentException("Invalid certificate path size");
+            throw new IllegalArgumentException(
+                    "Invalid certificate path size (" + path.size() + ")");
         }
         long expiresAt = Long.MAX_VALUE;
         for (int i = 0; i < path.size(); i++) {
             X509Certificate certificate = path.get(i);
             certificate.checkValidity();
             if (certificate.getBasicConstraints() < i) {
-                throw new IllegalArgumentException("CA cannot sign an application certificate");
+                throw new IllegalArgumentException(
+                        "CA cannot sign an application certificate at index " + i
+                                + " (bc=" + certificate.getBasicConstraints()
+                                + ", subject=" + certificate.getSubjectX500Principal() + ")");
             }
             boolean[] usage = certificate.getKeyUsage();
             if (usage != null && (usage.length <= 5 || !usage[5])) {
-                throw new IllegalArgumentException("CA lacks certificate signing usage");
+                throw new IllegalArgumentException(
+                        "CA lacks certificate signing usage at index " + i
+                                + " (subject=" + certificate.getSubjectX500Principal() + ")");
             }
             expiresAt = Math.min(expiresAt, certificate.getNotAfter().getTime());
         }
@@ -160,7 +186,8 @@ final class DuckRkpCertificates {
                     .append(Character.toUpperCase(Character.forDigit(value & 15, 16)));
         }
         if (!ROOTS.contains(fingerprint.toString())) {
-            throw new IllegalArgumentException("Untrusted attestation root");
+            throw new IllegalArgumentException("Untrusted attestation root: " + fingerprint
+                    + " (subject=" + root.getSubjectX500Principal() + ")");
         }
         PKIXParameters parameters = new PKIXParameters(Set.of(new TrustAnchor(root, null)));
         parameters.setRevocationEnabled(false);
