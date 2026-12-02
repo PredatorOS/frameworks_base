@@ -180,11 +180,14 @@ public final class PlayIntegritySpoofService {
     private static Field sFieldOffset;
     private static Method sFieldGetOffset;
 
+    private static final boolean IS_TEST_KEYS_BUILD =
+            Build.TAGS != null && Build.TAGS.contains("test-keys");
+
     private volatile int mVerboseLogs = 0;
     private volatile boolean mSpoofBuild = true;
     private volatile boolean mSpoofProps = true;
     private volatile boolean mSpoofProvider = false;
-    private volatile boolean mSpoofSignature = false;
+    private volatile boolean mSpoofSignature = IS_TEST_KEYS_BUILD;
     private volatile boolean mSpoofVendingBuild = true;
     private volatile boolean mSpoofVendingSdk = false;
     private volatile boolean mSpoofPhotos = false;
@@ -267,7 +270,7 @@ public final class PlayIntegritySpoofService {
         mSpoofBuild = true;
         mSpoofProps = true;
         mSpoofProvider = false;
-        mSpoofSignature = false;
+        mSpoofSignature = IS_TEST_KEYS_BUILD;
         mSpoofVendingBuild = true;
         mSpoofVendingSdk = false;
         mDebug = false;
@@ -546,6 +549,27 @@ public final class PlayIntegritySpoofService {
         props.putIfAbsent("init.svc.adbd", "stopped");
         props.putIfAbsent("sys.usb.state", "mtp");
         props.putIfAbsent("ro.board.first_api_level", "32");
+
+        // On debuggable (userdebug/eng) builds, init skips SetSafetyNetProps()
+        // so adb root stays usable. Virtualize the boot and build-type props
+        // inside DroidGuard so Play Integrity still passes STRONG without
+        // disabling debugging system-wide.
+        props.putIfAbsent("ro.boot.verifiedbootstate", "green");
+        props.putIfAbsent("ro.boot.vbmeta.device_state", "locked");
+        props.putIfAbsent("ro.boot.veritymode", "enforcing");
+        props.putIfAbsent("ro.boot.flash.locked", "1");
+        props.putIfAbsent("vendor.boot.verifiedbootstate", "green");
+        props.putIfAbsent("vendor.boot.vbmeta.device_state", "locked");
+        props.putIfAbsent("ro.build.tags", "release-keys");
+        props.putIfAbsent("ro.system.build.tags", "release-keys");
+        props.putIfAbsent("ro.product.build.tags", "release-keys");
+        props.putIfAbsent("ro.vendor.build.tags", "release-keys");
+        props.putIfAbsent("ro.build.type", "user");
+        props.putIfAbsent("ro.system.build.type", "user");
+        props.putIfAbsent("ro.product.build.type", "user");
+        props.putIfAbsent("ro.vendor.build.type", "user");
+        props.putIfAbsent("ro.debuggable", "0");
+        props.putIfAbsent("ro.secure", "1");
 
         String initialSdk = resolveDeviceInitialSdk(
                 mBuildFields.get("DEVICE"), mDeviceInitialSdkInt);
