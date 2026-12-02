@@ -46,6 +46,18 @@ public final class AxSpoofManagerService extends SystemService {
     private static final String DROIDGUARD_PROCESS = "com.google.android.gms.unstable";
     private static final String PHOTOS_PACKAGE = "com.google.android.apps.photos";
 
+    private static final String[] GMS_FAMILY = {
+            VENDING_PACKAGE,
+            DROIDGUARD_PROCESS,
+            "com.google.android.gms",
+            "com.google.android.gms.persistent",
+            "com.google.android.rkpdapp",
+            "com.google.android.gsf",
+            "com.google.android.contactkeys",
+            "com.google.android.safetycore",
+            "com.google.android.googlequicksearchbox",
+    };
+
     private static final String[] WATCHED_KEYS = {
             Settings.Secure.SPOOF_PIF_CONFIG,
             Settings.Secure.SPOOF_PIF_PHOTOS,
@@ -102,11 +114,9 @@ public final class AxSpoofManagerService extends SystemService {
         mUserId = ActivityManager.getCurrentUser();
         mDuckRkp = new DuckRkpManager(getContext(), BackgroundThread.getHandler(),
                 () -> BackgroundThread.getHandler().post(() -> {
-                    if (mUserId == UserHandle.USER_SYSTEM) {
-                        refreshAll();
-                        maybeSeedDefaultTargets(false);
-                        restartPifTargets();
-                    }
+                    refreshAll();
+                    maybeSeedDefaultTargets(false);
+                    killGmsFamily();
                 }));
         refreshAll();
         registerObserver();
@@ -190,8 +200,9 @@ public final class AxSpoofManagerService extends SystemService {
      */
     private void maybeSeedDefaultTargets(boolean restartGms) {
         try {
-            String keybox = mUserId == UserHandle.USER_SYSTEM && mDuckRkp != null
-                    ? mDuckRkp.getKeybox()
+            DuckRkpManager duck = mDuckRkp;
+            String keybox = duck != null
+                    ? duck.getKeybox()
                     : readSetting(Settings.Secure.SPOOF_TRICKYSTORE_KEYBOX);
             if (TextUtils.isEmpty(keybox)) {
                 return;
@@ -213,7 +224,7 @@ public final class AxSpoofManagerService extends SystemService {
                     + mUserId + ")");
 
             if (restartGms) {
-                restartPifTargets();
+                killGmsFamily();
             }
         } catch (Throwable t) {
             Slog.w(TAG, "Failed to seed default TrickyStore targets", t);
@@ -232,6 +243,26 @@ public final class AxSpoofManagerService extends SystemService {
             killProcesses(am, VENDING_PACKAGE, false);
         } catch (Throwable t) {
             Slog.w(TAG, "Failed to restart PIF target processes", t);
+        }
+    }
+
+    /** Restarts GMS family processes so cached attestation/RKP state picks up a new keybox. */
+    private void killGmsFamily() {
+        try {
+            ActivityManager am = getContext().getSystemService(ActivityManager.class);
+            if (am == null) {
+                return;
+            }
+            for (String pkg : GMS_FAMILY) {
+                try {
+                    am.forceStopPackageAsUser(pkg, mUserId);
+                } catch (Throwable t) {
+                    Slog.w(TAG, "Failed to force-stop " + pkg, t);
+                }
+            }
+            killProcesses(am, DROIDGUARD_PROCESS, false);
+        } catch (Throwable t) {
+            Slog.w(TAG, "Failed to restart GMS family", t);
         }
     }
 
@@ -272,10 +303,25 @@ public final class AxSpoofManagerService extends SystemService {
         }
     }
 
+    /**
+     * Foreground user, resolved with system identity. Callers of the keybox getter
+     * are attested apps and do not hold INTERACT_ACROSS_USERS.
+     */
+    private static int currentForegroundUserId() {
+        long token = Binder.clearCallingIdentity();
+        try {
+            return ActivityManager.getCurrentUser();
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
     private boolean canReadTrickyStoreKeybox() {
         int uid = Binder.getCallingUid();
         if (uid == android.os.Process.SYSTEM_UID || uid == android.os.Process.ROOT_UID) return true;
-        if (UserHandle.getUserId(uid) != mUserId) return false;
+        final int callingUserId = UserHandle.getUserId(uid);
+        if (callingUserId != currentForegroundUserId()
+                && callingUserId != UserHandle.USER_SYSTEM) return false;
         String[] packages = getContext().getPackageManager().getPackagesForUid(uid);
         if (packages == null) return false;
         for (String pkg : packages) {
@@ -342,12 +388,11 @@ public final class AxSpoofManagerService extends SystemService {
         @Override
         public String getTrickyStoreKeyBox() {
             if (!canReadTrickyStoreKeybox()) return null;
+            DuckRkpManager duck = mDuckRkp;
+            if (duck == null) return getCached(Settings.Secure.SPOOF_TRICKYSTORE_KEYBOX);
             long token = Binder.clearCallingIdentity();
             try {
-                if (mUserId == UserHandle.USER_SYSTEM && mDuckRkp != null) {
-                    return mDuckRkp.getKeybox();
-                }
-                return getCached(Settings.Secure.SPOOF_TRICKYSTORE_KEYBOX);
+                return duck.getKeybox();
             } finally {
                 Binder.restoreCallingIdentity(token);
             }
