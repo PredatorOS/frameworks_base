@@ -149,14 +149,24 @@ public class KeyBoxManager {
     }
 
     /**
-     * Validate a prospective keybox without replacing the active configuration or
-     * writing files. Returns null when it can be loaded, a reason otherwise.
+     * Dry run of {@link #parseKeybox}: runs the checks the framework applies when it loads a
+     * keybox, without loading anything. Lets a caller refuse a keybox up front instead of
+     * storing one that silently never takes effect. The work includes a sign and verify per
+     * key, so keep it off latency-sensitive paths.
+     *
+     * @param rawXml keybox XML text; decode a base64 payload with
+     *               {@link TrickyStoreService#decodeKeybox} first
+     * @return null if the keybox would load, otherwise a short reason
      */
-    public static String validate(String xmlContent) {
-        if (xmlContent == null || xmlContent.trim().isEmpty()) return "Keybox is empty";
-        Map<String, KeyBox> checked = new java.util.HashMap<>();
-        return new KeyBoxManager().parseInto(checked, xmlContent)
-                ? null : "Keybox is incomplete or contains invalid key material";
+    public static String validate(String rawXml) {
+        if (rawXml == null || rawXml.trim().isEmpty()) return "Keybox is empty";
+        String problem = TrickyStoreService.keyboxProblem(rawXml);
+        if (problem != null) return problem;
+        Map<String, KeyBox> parsed = new java.util.HashMap<>();
+        if (!new KeyBoxManager().parseInto(parsed, rawXml)) {
+            return "Incomplete or truncated keybox";
+        }
+        return parsed.isEmpty() ? "No key passed validation" : null;
     }
 
     private boolean parseInto(Map<String, KeyBox> next, String xmlContent) {
@@ -577,7 +587,7 @@ public class KeyBoxManager {
         return Base64.getDecoder().decode(base64);
     }
 
-    private String sanitizeXml(String content) {
+    public static String sanitizeXml(String content) {
         content = content.trim();
         String[] boms = {"\uFEFF", "\uFFFE", "\u0000\uFEFF"};
         for (String bom : boms) {

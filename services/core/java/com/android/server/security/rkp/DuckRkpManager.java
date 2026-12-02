@@ -20,6 +20,7 @@ import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.security.trickystore.KeyBoxManager;
+import android.security.trickystore.TrickyStoreService;
 import android.util.AtomicFile;
 import android.util.Base64;
 import android.util.Slog;
@@ -334,7 +335,8 @@ public final class DuckRkpManager {
                 throw new IllegalArgumentException("Keybox is not Base64 encoded");
             }
             KeyBoxManager manager = new KeyBoxManager();
-            if (!manager.parseKeybox(xml) || !manager.hasKeyboxes()) {
+            if (xml.contains("<!DOCTYPE") || TrickyStoreService.keyboxProblem(xml) != null
+                    || !manager.parseKeybox(xml) || !manager.hasKeyboxes()) {
                 throw new IllegalArgumentException("Keybox contains no usable signing key");
             }
         }
