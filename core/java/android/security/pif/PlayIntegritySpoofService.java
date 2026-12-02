@@ -893,6 +893,11 @@ public final class PlayIntegritySpoofService {
         return mSpoofProvider && mConfigLoaded;
     }
 
+    public boolean isSpoofBuildEnabled() {
+        ensureLoaded();
+        return mSpoofBuild && mConfigLoaded;
+    }
+
     public int getVerboseLogs() {
         return mVerboseLogs;
     }

@@ -1,5 +1,6 @@
 package android.security.trickystore;
 
+import android.security.pif.PlayIntegritySpoofService;
 import android.util.Log;
 
 import com.android.internal.org.bouncycastle.asn1.ASN1Boolean;
@@ -47,7 +48,6 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -95,11 +95,6 @@ public final class CertificateHacker {
             }
             ASN1Sequence teeEnforced = (ASN1Sequence) encodables[7];
 
-            // Attestation-ID (hardware identity) overrides. Empty here: the leaf's
-            // real BRAND/DEVICE/PRODUCT/MANUFACTURER/MODEL tags pass through untouched.
-            // If a Build-spoof subsystem is added later, populate this map (tag -> UTF-8
-            // bytes) and the drop/re-add logic below keeps the certified identity and the
-            // GMS-visible Build fields in agreement.
             Map<Integer, byte[]> attestationIdOverrides = getAttestationIdOverrides();
 
             ASN1EncodableVector vector = new ASN1EncodableVector();
@@ -329,19 +324,50 @@ public final class CertificateHacker {
         }
     }
 
+    // KeyMint attestation extension tag numbers for the hardware identity
+    // fields. Kept in one place so the drop-set built in
+    // getAttestationIdOverrides() and the re-add loop in
+    // hackAttestExtension() can't drift apart.
+    private static final int TAG_ATTESTATION_ID_BRAND = 710;
+    private static final int TAG_ATTESTATION_ID_DEVICE = 711;
+    private static final int TAG_ATTESTATION_ID_PRODUCT = 712;
+    private static final int TAG_ATTESTATION_ID_MANUFACTURER = 716;
+    private static final int TAG_ATTESTATION_ID_MODEL = 717;
+
     /**
-     * Hardware-identity (attestation-ID) overrides, keyed by KeyMint tag number
-     * (710 BRAND, 711 DEVICE, 712 PRODUCT, 716 MANUFACTURER, 717 MODEL).
-     *
-     * This build has no Build-spoof subsystem, so the map is empty and the leaf's
-     * real identity tags pass through unchanged. To integrate one later, return a
-     * populated map here (tag -> UTF-8 bytes); hackCertificateChain() already drops
-     * the originals for any tag present in this map and hackAttestExtension() re-adds
-     * the override, so the attestation cert and the GMS-visible Build fields stay
-     * consistent with no other changes.
+     * Builds the set of attestation-ID tags that should be overridden from
+     * the active PlayIntegritySpoofService profile, so that a Play Integrity
+     * check cross-referencing GMS-visible Build fields against the KeyMint
+     * hardware attestation certificate can't catch a mismatch between the
+     * two. Returns an empty map (no-op) when build spoofing isn't currently
+     * enabled/configured for this process, so unspoofed callers keep getting
+     * their real, untouched hardware identity in the attestation cert.
      */
     private static Map<Integer, byte[]> getAttestationIdOverrides() {
-        return Collections.emptyMap();
+        Map<Integer, byte[]> overrides = new java.util.HashMap<>();
+        try {
+            PlayIntegritySpoofService pif = PlayIntegritySpoofService.getInstance();
+            if (!pif.isSpoofBuildEnabled()) {
+                return overrides;
+            }
+
+            Map<String, String> buildFields = pif.getBuildFields();
+            putIfPresent(overrides, TAG_ATTESTATION_ID_BRAND, buildFields.get("BRAND"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_DEVICE, buildFields.get("DEVICE"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_PRODUCT, buildFields.get("PRODUCT"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_MANUFACTURER,
+                buildFields.get("MANUFACTURER"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_MODEL, buildFields.get("MODEL"));
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to read PIF build fields for attestation IDs", e);
+        }
+        return overrides;
+    }
+
+    private static void putIfPresent(Map<Integer, byte[]> map, int tag, String value) {
+        if (value != null && !value.isEmpty()) {
+            map.put(tag, value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
 
     private static Extension hackAttestExtension(
@@ -392,8 +418,10 @@ public final class CertificateHacker {
             new ASN1Integer(AttestationUtils.getOsVersion())));
         ordered.put(704, new DERTaggedObject(704, hackedRootOfTrust));
 
-        // Re-add any hardware identity tags dropped in hackCertificateChain().
-        // Empty in this build (see getAttestationIdOverrides()).
+        // Re-add the hardware identity tags dropped in hackCertificateChain(),
+        // using the same certified profile PlayIntegritySpoofService serves
+        // to GMS/DroidGuard, so the attestation cert and the spoofed Build
+        // fields tell the same story.
         for (Map.Entry<Integer, byte[]> entry : attestationIdOverrides.entrySet()) {
             ordered.put(entry.getKey(), new DERTaggedObject(true, entry.getKey(),
                 new DEROctetString(entry.getValue())));
