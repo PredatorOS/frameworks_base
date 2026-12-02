@@ -9,6 +9,9 @@ import android.util.Xml;
 import org.xmlpull.v1.XmlPullParser;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
 import android.os.Build;
 import android.security.KeyStore2;
 import android.security.KeyStoreException;
@@ -40,9 +43,15 @@ import java.io.ByteArrayInputStream;
 public final class AttestationUtils {
     private static final String TAG = "AttestationUtils";
 
+    private static final File CONFIG_DIR = new File("/data/system/tricky_store");
+    private static final File BOOT_KEY_FILE = new File(CONFIG_DIR, "boot_key");
+    private static final File HBK_FILE = new File(CONFIG_DIR, "hbk");
+
     private static volatile byte[] sBootKey;
     private static volatile byte[] sBootHash;
     private static volatile boolean sTeeBroken = false;
+    // True while the cached boot key/hash was derived from the keybox, so it must be
+    // re-derived when the keybox changes. Persisted random values are not affected.
     private static volatile boolean sBootKeyFallback;
     private static volatile boolean sBootHashFallback;
     private static volatile int sKeyMintAidlVersion;
@@ -94,6 +103,10 @@ public final class AttestationUtils {
         return true;
     }
 
+    public static boolean isNullOrZeroBootHash(byte[] hash) {
+        return isNullOrZeroBootKey(hash);
+    }
+
     public static byte[] getBootKey() {
         byte[] key = sBootKey;
         if (!isNullOrZeroBootKey(key)) return key;
@@ -101,12 +114,13 @@ public final class AttestationUtils {
             key = sBootKey;
             if (isNullOrZeroBootKey(key)) {
                 key = getBootKeyFromProp();
-                sBootKeyFallback = isNullOrZeroBootKey(key);
-                if (isNullOrZeroBootKey(key)) key = getBootKeyFromKeybox();
+                boolean fromKeybox = false;
                 if (isNullOrZeroBootKey(key)) {
-                    Log.w(TAG, "No boot key from prop or keybox, using random bytes");
-                    key = generateRandomBytes(32);
+                    key = getBootKeyFromKeybox();
+                    fromKeybox = key != null;
                 }
+                if (isNullOrZeroBootKey(key)) key = loadOrCreatePersisted(BOOT_KEY_FILE);
+                sBootKeyFallback = fromKeybox;
                 sBootKey = key;
             }
         }
@@ -192,18 +206,27 @@ public final class AttestationUtils {
 
     public static byte[] getBootHash() {
         byte[] hash = sBootHash;
-        if (hash != null) return hash;
+        if (!isNullOrZeroBootHash(hash)) return hash;
         synchronized (AttestationUtils.class) {
             hash = sBootHash;
-            if (hash == null) {
+            if (isNullOrZeroBootHash(hash)) {
                 hash = getBootHashFromProp();
-                if (hash == null && !sTeeBroken) hash = extractBootHashFromTee();
-                sBootHashFallback = hash == null;
-                if (hash == null) hash = deriveBootHashFromKeybox();
-                if (hash == null) {
-                    Log.w(TAG, "Failed to get boot hash from prop, TEE, and keybox, using random bytes");
-                    hash = generateRandomBytes(32);
+                if (isNullOrZeroBootHash(hash)) hash = readPersisted(HBK_FILE);
+                if (isNullOrZeroBootHash(hash) && !sTeeBroken) {
+                    hash = extractBootHashFromTee();
+                    if (!isNullOrZeroBootHash(hash)) writePersisted(HBK_FILE, hash);
                 }
+                boolean fromKeybox = false;
+                if (isNullOrZeroBootHash(hash)) {
+                    hash = deriveBootHashFromKeybox();
+                    fromKeybox = hash != null;
+                }
+                if (isNullOrZeroBootHash(hash)) {
+                    Log.w(TAG, "Failed to get boot hash from prop, disk, TEE, and keybox, using random bytes");
+                    hash = generateRandomBytes(32);
+                    writePersisted(HBK_FILE, hash);
+                }
+                sBootHashFallback = fromKeybox;
                 sBootHash = hash;
             }
         }
@@ -213,32 +236,43 @@ public final class AttestationUtils {
     public static synchronized void initBootHash() {
         Log.i(TAG, "initBootHash: Starting boot hash initialization");
         byte[] hash = getBootHashFromProp();
-        if (hash != null) {
+        if (!isNullOrZeroBootHash(hash)) {
             sBootHashFallback = false;
             sBootHash = hash;
             Log.i(TAG, "initBootHash: Existing vbmeta digest property found");
             return;
         }
 
-        Log.i(TAG, "initBootHash: No prop; attempting early TEE extraction");
-        hash = extractBootHashFromTee();
-        sBootHashFallback = hash == null;
-        if (hash == null) {
-            Log.w(TAG, "initBootHash: No TEE digest, trying keybox-derived fallback");
-            hash = deriveBootHashFromKeybox();
-        }
-        if (hash == null) {
-            Log.w(TAG, "initBootHash: No keybox available, using per-boot random fallback");
-            hash = generateRandomBytes(32);
-        }
-
-        if (hash != null) {
+        hash = readPersisted(HBK_FILE);
+        if (!isNullOrZeroBootHash(hash)) {
+            sBootHashFallback = false;
             sBootHash = hash;
-            Log.i(TAG, "initBootHash: hash extracted/generated, setting prop");
-            setVbmetaDigestProp(bytesToHex(hash));
+            Log.i(TAG, "initBootHash: Boot hash loaded from disk");
         } else {
-            Log.e(TAG, "initBootHash: Failed to extract/generate boot hash");
+            Log.i(TAG, "initBootHash: No prop or disk state, attempting TEE extraction");
+            hash = extractBootHashFromTee();
+            if (!isNullOrZeroBootHash(hash)) {
+                sBootHashFallback = false;
+                sBootHash = hash;
+                writePersisted(HBK_FILE, hash);
+                Log.i(TAG, "initBootHash: TEE extraction successful");
+            } else {
+                Log.w(TAG, "initBootHash: No TEE digest, trying keybox-derived fallback");
+                hash = deriveBootHashFromKeybox();
+                if (!isNullOrZeroBootHash(hash)) {
+                    sBootHashFallback = true;
+                    Log.w(TAG, "initBootHash: TEE extraction failed, using keybox-derived boot hash");
+                } else {
+                    Log.w(TAG, "initBootHash: Keybox derivation failed, using persisted random fallback");
+                    hash = generateRandomBytes(32);
+                    sBootHashFallback = false;
+                    writePersisted(HBK_FILE, hash);
+                }
+                sBootHash = hash;
+            }
         }
+        Log.i(TAG, "initBootHash: hash extracted/generated, setting prop");
+        setVbmetaDigestProp(bytesToHex(hash));
     }
 
     private static void setVbmetaDigestProp(String digest) {
@@ -369,7 +403,8 @@ public final class AttestationUtils {
             return null;
         }
         try {
-            return hexStringToByteArray(digest);
+            byte[] hash = hexStringToByteArray(digest);
+            return isNullOrZeroBootHash(hash) ? null : hash;
         } catch (Exception e) {
             Log.e(TAG, "Failed to parse vbmeta.digest", e);
             return null;
@@ -735,6 +770,59 @@ public final class AttestationUtils {
         byte[] bytes = new byte[length];
         new SecureRandom().nextBytes(bytes);
         return bytes;
+    }
+
+    /**
+     * Loads a persisted value from {@code file}, generating and persisting
+     * a fresh 32-byte random value on first run so it stays stable across
+     * daemon restarts and reboots instead of being re-randomized every time.
+     */
+    private static byte[] loadOrCreatePersisted(File file) {
+        byte[] existing = readPersisted(file);
+        if (!isNullOrZeroBootKey(existing)) {
+            return existing;
+        }
+        byte[] fresh = generateRandomBytes(32);
+        writePersisted(file, fresh);
+        return fresh;
+    }
+
+    private static byte[] readPersisted(File file) {
+        if (!file.isFile()) {
+            return null;
+        }
+        try {
+            byte[] data = Files.readAllBytes(file.toPath());
+            if (data.length == 32) {
+                return data;
+            }
+            Log.w(TAG, "Persisted value at " + file + " has unexpected length "
+                    + data.length + ", ignoring");
+        } catch (IOException e) {
+            Log.w(TAG, "Failed to read persisted value from " + file, e);
+        }
+        return null;
+    }
+
+    private static void writePersisted(File file, byte[] data) {
+        try {
+            if (!CONFIG_DIR.isDirectory() && !CONFIG_DIR.mkdirs()) {
+                Log.w(TAG, "Failed to create " + CONFIG_DIR);
+                return;
+            }
+            File tmp = new File(CONFIG_DIR, file.getName() + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(data);
+            }
+            if (!tmp.renameTo(file)) {
+                Log.w(TAG, "Failed to rename " + tmp + " to " + file);
+            } else {
+                file.setReadable(true, true);
+                file.setWritable(true, true);
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Failed to persist value to " + file, e);
+        }
     }
 
     private static byte[] hexStringToByteArray(String hex) {
