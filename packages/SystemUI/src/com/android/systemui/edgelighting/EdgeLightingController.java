@@ -41,7 +41,7 @@ import javax.inject.Inject;
 public class EdgeLightingController {
 
     private static final String TAG = "EdgeLighting";
-    private static final String PACKAGE = "com.penguin.laboratory";
+    private static final String PACKAGE = "com.predator.wings";
     private static final String AUTHORITY = PACKAGE + ".provider";
     private static final Uri STATE_URI = Uri.parse("content://" + AUTHORITY + "/state");
     private static final String ACTION_PREVIEW = PACKAGE + ".action.EDGE_LIGHTING_PREVIEW";

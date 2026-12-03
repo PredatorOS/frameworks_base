@@ -13,9 +13,9 @@ import android.view.Display
 import android.view.WindowManagerGlobal
 
 object DexStatusBar {
-    private const val PACKAGE = "com.penguin.dex"
-    private const val SERVICE = "com.penguin.dex.DexService"
-    private const val ACTION = "com.penguin.dex.action.CONTROL_CENTRE"
+    private const val PACKAGE = "com.predator.dex"
+    private const val SERVICE = "com.predator.dex.DexService"
+    private const val ACTION = "com.predator.dex.action.CONTROL_CENTRE"
     private const val CONTROL_CENTRE = "penguin_dex_control_centre"
 
     fun isDex(context: Context, displayId: Int): Boolean =

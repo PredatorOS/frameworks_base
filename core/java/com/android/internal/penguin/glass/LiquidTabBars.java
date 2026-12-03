@@ -46,7 +46,7 @@ public final class LiquidTabBars {
     private static final long SCAN_INTERVAL_MS = 500;
     private static final long EAGER_MS = 3000;
 
-    private static final String LABORATORY = "com.penguin.laboratory";
+    private static final String LABORATORY = "com.predator.wings";
     private static final String ACTION_SEEN = LABORATORY + ".action.TAB_BAR_SEEN";
     private static boolean sReported;
 
