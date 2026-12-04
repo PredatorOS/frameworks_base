@@ -2546,6 +2546,11 @@ public class SettingsProvider extends ContentProvider {
         if (ai.isSystemApp() || ai.isSignedWithPlatformKey()) {
             return;
         }
+        // SMGTools mock location settings (see com.android.server.location.MockLocationHider)
+        // reveal which apps are targeted, so never expose them to third-party apps.
+        if (settingName != null && settingName.startsWith("smgtools_mock_")) {
+            throw new SecurityException("Settings key: <" + settingName + "> is not readable.");
+        }
         if ((ai.flags & ApplicationInfo.FLAG_TEST_ONLY) == 0) {
             // Skip checking readable annotations for test_only apps
             checkReadableAnnotation(settingsType, settingName, ai.targetSdkVersion);

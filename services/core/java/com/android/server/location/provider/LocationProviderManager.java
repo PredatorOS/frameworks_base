@@ -104,6 +104,7 @@ import com.android.server.IoThread;
 import com.android.server.LocalServices;
 import com.android.server.location.LocationPermissions;
 import com.android.server.location.LocationPermissions.PermissionLevel;
+import com.android.server.location.MockLocationHider;
 import com.android.server.location.fudger.LocationFudger;
 import com.android.server.location.fudger.LocationFudgerCache;
 import com.android.server.location.injector.AlarmHelper;
@@ -1046,6 +1047,8 @@ public class LocationProviderManager extends
                     } else {
                         deliverLocationResult = locationResult;
                     }
+                    deliverLocationResult = MockLocationHider.maybeSanitize(getIdentity(),
+                            getRequest().getWorkSource(), deliverLocationResult);
 
                     listener.deliverOnLocationChanged(deliverLocationResult,
                             useWakeLock ? mWakeLockReleaser : null);
@@ -1393,6 +1396,8 @@ public class LocationProviderManager extends
                     } else {
                         deliverLocationResult = locationResult;
                     }
+                    deliverLocationResult = MockLocationHider.maybeSanitize(getIdentity(),
+                            getRequest().getWorkSource(), deliverLocationResult);
 
                     // we currently don't hold a wakelock for getCurrentLocation deliveries
                     listener.deliverOnLocationChanged(deliverLocationResult, null);
@@ -1877,6 +1882,7 @@ public class LocationProviderManager extends
             if (identity.getPid() == Process.myPid()) {
                 location = new Location(location);
             }
+            location = MockLocationHider.maybeSanitize(identity, location);
         }
 
         return location;

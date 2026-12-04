@@ -500,6 +500,8 @@ public class LocationManagerService extends ILocationManager.Stub implements
     }
 
     void onSystemThirdPartyAppsCanStart() {
+        MockLocationHider.init(mContext);
+
         // network provider should always be initialized before the gps provider since the gps
         // provider has unfortunate hard dependencies on the network provider
         ProxyLocationProvider networkProvider = ProxyLocationProvider.create(

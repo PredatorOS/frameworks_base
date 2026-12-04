@@ -185,6 +185,7 @@ import com.android.server.LockGuard;
 import com.android.server.StorageManagerInternal;
 import com.android.server.SystemServiceManager;
 import com.android.server.companion.virtual.VirtualDeviceManagerInternal;
+import com.android.server.location.MockLocationHider;
 import com.android.server.pm.PackageList;
 import com.android.server.pm.PackageManagerLocal;
 import com.android.server.pm.ProtectedPackages;
@@ -3056,6 +3057,13 @@ public class AppOpsService extends IAppOpsService.Stub {
             if (resolvedPackageName == null) {
                 return AppOpsManager.MODE_IGNORED;
             }
+        }
+
+        // SMGTools: report the mock location op as disallowed to apps the user chose to hide it
+        // from, so they cannot discover which app provides mock locations.
+        if (code == AppOpsManager.OP_MOCK_LOCATION
+                && MockLocationHider.shouldHideMockOpFrom(Binder.getCallingUid())) {
+            return AppOpsManager.MODE_ERRORED;
         }
 
         if (Flags.appopModeCachingEnabled()) {
