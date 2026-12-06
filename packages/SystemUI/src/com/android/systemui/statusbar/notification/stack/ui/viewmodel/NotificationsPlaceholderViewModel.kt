@@ -159,6 +159,11 @@ constructor(
         interactor.setNotificationShadeScrimBounds(bounds)
     }
 
+    /** Clears scrim bounds only if they still match [bounds]. */
+    fun clearScrimBoundsIfMatching(bounds: ShadeScrimBounds) {
+        interactor.clearNotificationShadeScrimBoundsIfMatching(bounds)
+    }
+
     /** Sets the available space */
     fun onConstrainedAvailableSpaceChanged(height: Int) {
         interactor.setConstrainedAvailableSpace(height)

@@ -4458,6 +4458,27 @@ public class NotificationStackScrollLayout
     private void updateRestack() {
         // Positions are read live as each frame draws (the stack relays out under it as it folds),
         // so a change only needs a redraw.
+        final boolean onLockscreen = SceneContainerFlag.isEnabled()
+                && mAmbientState != null && mAmbientState.isCurrentSceneLockscreen();
+        if (!onLockscreen) {
+            final boolean hadState = mRestacking || mRestackHandOff || mPillFadeStart >= 0
+                    || (mRestack != null && !mRestack.isEmpty());
+            mRestacking = false;
+            mRestackHandOff = false;
+            mPillFadeStart = -1;
+            if (mRestack != null) mRestack.clear();
+            setChildrenDrawingOrderEnabled(false);
+            if (hadState) {
+                for (int i = 0; i < getChildCount(); i++) {
+                    if (getChildAt(i) instanceof ActivatableNotificationView anv) {
+                        anv.setBlurRegionFade(mBlurRegionFade);
+                    }
+                }
+                requestChildrenUpdate();
+                invalidate();
+            }
+            return;
+        }
         final boolean restacking = LockscreenStack.getRestack() > 0f;
         if (restacking != mRestacking) {
             mRestacking = restacking;
@@ -4481,7 +4502,9 @@ public class NotificationStackScrollLayout
 
     /** Computes the restack transforms from where the cards are now; called as the stack draws. */
     private void computeRestack() {
-        final float p = LockscreenStack.getRestack();
+        final float p = SceneContainerFlag.isEnabled()
+                && mAmbientState != null && mAmbientState.isCurrentSceneLockscreen()
+                ? LockscreenStack.getRestack() : 0f;
         if (p <= 0f && mRestack.isEmpty()) return;
         mRestack.clear();
         if (p > 0f) {
@@ -6562,6 +6585,13 @@ public class NotificationStackScrollLayout
         mAmbientState.setCurrentSceneLockscreen(isCurrentLockscreen);
         if (isCurrentLockscreen) {
             requestChildrenUpdate();
+        } else {
+            if (LockscreenStack.isExpanded()
+                    || LockscreenStack.getRestack() > 0f
+                    || LockscreenStack.getRestackFade() < 1f) {
+                LockscreenStack.reset();
+            }
+            updateRestack();
         }
     }
 

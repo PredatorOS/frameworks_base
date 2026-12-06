@@ -134,6 +134,16 @@ constructor(
     }
 
     /**
+     * Clears the notification scrim bounds only if they still match [bounds], so a departing
+     * placeholder cannot erase bounds already reported by the next scene.
+     */
+    fun clearNotificationShadeScrimBoundsIfMatching(bounds: ShadeScrimBounds) {
+        if (placeholderRepository.notificationShadeScrimBounds.value == bounds) {
+            placeholderRepository.notificationShadeScrimBounds.value = null
+        }
+    }
+
+    /**
      * Sets the bounds of the QuickSettings panel in window coordinates.
      *
      * Used to clip Notification content when the QuickSettings Overlay panel covers it. Setting

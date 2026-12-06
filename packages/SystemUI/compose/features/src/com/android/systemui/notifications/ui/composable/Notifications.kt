@@ -287,6 +287,7 @@ fun ContentScope.ScrollingNotificationPanel(
     shouldFillMaxHeight: Boolean = false,
     shouldIncludeHeadsUpSpace: Boolean = true,
     shouldDrawScrimBackground: Boolean = true,
+    shouldReportScrimBounds: Boolean = true,
     useVerticalOverscrollEffect: Boolean = true,
     isActivated: Boolean = true,
     contentScrollState: ScrollState =
@@ -347,6 +348,7 @@ fun ContentScope.ScrollingNotificationPanel(
         shouldContentFillMaxSize = shouldFillMaxHeight,
         shouldScrimBackgroundFillMaxHeight = false,
         shouldDrawScrimBackground = shouldDrawScrimBackground,
+        shouldReportScrimBounds = shouldReportScrimBounds,
         shouldIncludeHeadsUpSpace = shouldIncludeHeadsUpSpace,
         useVerticalOverscrollEffect = useVerticalOverscrollEffect,
         isActivated = isActivated,
@@ -379,6 +381,7 @@ fun ContentScope.NestedScrollingNotificationPanel(
     shouldScrimBackgroundFillMaxHeight: Boolean,
     shouldIncludeHeadsUpSpace: Boolean = true,
     shouldDrawScrimBackground: Boolean = true,
+    shouldReportScrimBounds: Boolean = true,
     useVerticalOverscrollEffect: Boolean = true,
     isActivated: Boolean = true,
     onEmptySpaceClick: (() -> Unit)? = null,
@@ -540,7 +543,9 @@ fun ContentScope.NestedScrollingNotificationPanel(
     ScrimContainer(
         modifier =
             modifier
-                .element(Notifications.Elements.NotificationScrim)
+                .thenIf(shouldReportScrimBounds) {
+                    Modifier.element(Notifications.Elements.NotificationScrim)
+                }
                 // Only apply visual effects when the background is drawn.
                 .thenIf(shouldDrawScrimBackground) {
                     // Apply overscroll visuals (visuals only, no event handling):
@@ -687,24 +692,26 @@ fun ContentScope.NestedScrollingNotificationPanel(
                     // composed.
                     // Use the ScrimBounds from the component that draws this element, and is being
                     // sized correctly to cover any holes during Scene transition.
-                    Modifier.onPlaced { coordinates ->
-                            val boundsInWindow = coordinates.boundsInWindow()
-                            val rawBoundsInWindow = coordinates.rawBoundsInWindow()
-                            debugLog(viewModel) {
-                                "$tag.SCRIM onGloballyPositioned:" +
-                                    " size=${coordinates.size}" +
-                                    " bounds=$boundsInWindow"
-                            }
-                            viewModel.onScrimBoundsChanged(
-                                ShadeScrimBounds(
-                                    left = boundsInWindow.left,
-                                    top = rawBoundsInWindow.top,
-                                    right = boundsInWindow.right,
-                                    bottom = rawBoundsInWindow.bottom,
-                                )
-                            )
+                    Modifier.thenIf(shouldReportScrimBounds) {
+                            Modifier.onPlaced { coordinates ->
+                                    val boundsInWindow = coordinates.boundsInWindow()
+                                    val rawBoundsInWindow = coordinates.rawBoundsInWindow()
+                                    debugLog(viewModel) {
+                                        "$tag.SCRIM onGloballyPositioned:" +
+                                            " size=${coordinates.size}" +
+                                            " bounds=$boundsInWindow"
+                                    }
+                                    viewModel.onScrimBoundsChanged(
+                                        ShadeScrimBounds(
+                                            left = boundsInWindow.left,
+                                            top = rawBoundsInWindow.top,
+                                            right = boundsInWindow.right,
+                                            bottom = rawBoundsInWindow.bottom,
+                                        )
+                                    )
+                                }
+                                .onUnplaced { viewModel.onScrimBoundsChanged(null) }
                         }
-                        .onUnplaced { viewModel.onScrimBoundsChanged(null) }
                         .graphicsLayer {
                             shape =
                                 calculateCornerRadius(

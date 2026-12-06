@@ -21,6 +21,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import com.android.systemui.keyguard.ui.viewmodel.DeviceEntryForegroundViewModel
 import com.android.systemui.keyguard.ui.viewmodel.DeviceEntryIconViewModel
 import com.android.internal.policy.SystemBarUtils
 import com.android.systemui.log.LogBuffer
+import com.android.systemui.penguin.LockscreenStack
 import com.android.systemui.penguin.rememberLockIconOnTop
 import com.android.systemui.log.TouchHandlingViewLogger
 import com.android.systemui.log.dagger.LongPressTouchLog
@@ -102,16 +104,36 @@ constructor(
 
         @Composable
         override fun LockscreenScope<ElementContentScope>.LockscreenElement() {
-            LockIcon()
+            LockIcon(publishLockscreenIconTop = true)
         }
     }
 
     @Composable
-    fun LockIcon(modifier: Modifier = Modifier, overrideColor: Color? = null) {
+    fun LockIcon(
+        modifier: Modifier = Modifier,
+        overrideColor: Color? = null,
+        publishLockscreenIconTop: Boolean = false,
+    ) {
         val onTop = rememberLockIconOnTop()
         val (lockIconBounds, stockTop) = rememberLockIconBounds(onTop)
         val isUdfpsSupported by
             deviceEntryIconViewModel.get().isUdfpsSupported.collectAsStateWithLifecycle()
+        if (publishLockscreenIconTop) {
+            val bottomIconTop =
+                when {
+                    isUdfpsSupported -> stockTop.toFloat()
+                    !onTop -> lockIconBounds.top.toFloat()
+                    else -> Float.NaN
+                }
+            DisposableEffect(bottomIconTop) {
+                LockscreenStack.lockIconTop = bottomIconTop
+                onDispose {
+                    if (LockscreenStack.lockIconTop == bottomIconTop) {
+                        LockscreenStack.lockIconTop = Float.NaN
+                    }
+                }
+            }
+        }
         val iconType by
             deviceEntryIconViewModel
                 .get()

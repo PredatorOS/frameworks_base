@@ -54,6 +54,12 @@ object LockscreenStack {
     var lift by mutableFloatStateOf(0f)
 
     /**
+     * Top edge of the lock / UDFPS icon when it sits in the lower half of the lock screen, in
+     * window pixels, or NaN when no bottom icon needs to be cleared.
+     */
+    var lockIconTop by mutableFloatStateOf(Float.NaN)
+
+    /**
      * Whether the media artwork shows behind the lock screen. It is drawn in the lock screen's own
      * window, over the cards' window blur, so the cards draw their frost themselves meanwhile.
      */
@@ -167,6 +173,26 @@ object LockscreenStack {
     fun collapse(keepHidden: Boolean = false) {
         collapseRequested.value = false
         alpha.value = if (keepHidden) 0f else 1f
+        if (expanded.value) {
+            expanded.value = false
+            collapseListeners.forEach(Runnable::run)
+        }
+    }
+
+    /**
+     * Immediately collapses the stack and clears all restack/scroll animation state so none of it
+     * can leak into the shade or across scene transitions.
+     */
+    @JvmStatic
+    fun reset() {
+        collapseRequested.value = false
+        alpha.value = 1f
+        restack = 0f
+        restackFade = 1f
+        restackLift = 0f
+        lift = 0f
+        clockCover = 0f
+        coverScroll = 0f
         if (expanded.value) {
             expanded.value = false
             collapseListeners.forEach(Runnable::run)

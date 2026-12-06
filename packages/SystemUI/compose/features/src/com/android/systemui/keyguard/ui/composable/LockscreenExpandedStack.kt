@@ -13,19 +13,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +41,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -53,6 +51,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.compose.animation.scene.ContentScope
+import com.android.compose.animation.scene.content.state.TransitionState
 import com.android.internal.jank.InteractionJankMonitor
 import com.android.internal.policy.SystemBarUtils
 import com.android.systemui.dagger.SysUISingleton
@@ -63,6 +62,7 @@ import com.android.systemui.res.R
 import com.android.systemui.scene.session.shared.SessionStorage
 import com.android.systemui.scene.session.ui.composable.SaveableSession
 import com.android.systemui.scene.session.ui.composable.Session
+import com.android.systemui.scene.shared.model.Overlays
 import com.android.systemui.scene.shared.model.Scenes
 import com.android.systemui.statusbar.notification.stack.shared.model.ShadeScrimBounds
 import com.android.systemui.statusbar.notification.stack.ui.view.NotificationScrollView
@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The lock screen notification stack expanded in place, as one scrolling panel over the whole lock
- * screen. It rests at the bottom above the shortcuts, where the thumb already is, in the space the
+ * screen. It rests above the UDFPS sensor (or shortcuts on non-UDFPS devices), in the space the
  * folded stack has under the clock, and scrolls up over the clock as far as the top of the screen,
  * the same panel the notification shade scrolls with. Pulled down at its top it follows the finger
  * back down into the folded stack.
@@ -105,9 +105,6 @@ constructor(
     fun ContentScope.ExpandedStack(modifier: Modifier = Modifier) {
         val expanded by LockscreenStack.expanded.collectAsStateWithLifecycle()
         val collapseRequested by LockscreenStack.collapseRequested.collectAsStateWithLifecycle()
-        // 0 = folded into the shelf, 1 = expanded in place. The panel rises and fades in on a
-        // soft spring, and fades out before it folds.
-        val expansion = remember { Animatable(0f) }
         // How far the list is pulled down past its top, following the finger on its way back
         // into the folded stack at the bottom.
         var pull by remember { mutableFloatStateOf(0f) }
@@ -117,18 +114,42 @@ constructor(
         val foldDistance = with(density) { FoldPull.toPx() }
         // 0 = laid out as a list, 1 = every card drawn into the folded card's place.
         val restack = remember { Animatable(0f) }
-        LaunchedEffect(restack) {
-            snapshotFlow { restack.value }.collect { LockscreenStack.restack = it.coerceIn(0f, 1f) }
+        val leavingForShadeOrGone = isLeavingForShadeOrGone(layoutState.transitionState)
+        // Always clear expanded/restack state if Lockscreen leaves composition mid-animation, so
+        // stale restack transforms can never hide notifications in the Shade / QS.
+        DisposableEffect(Unit) { onDispose { LockscreenStack.reset() } }
+        LaunchedEffect(leavingForShadeOrGone) {
+            if (leavingForShadeOrGone) {
+                fadeInFolded = false
+                pull = 0f
+                restack.snapTo(0f)
+                LockscreenStack.reset()
+            }
         }
-        LaunchedEffect(expanded, collapseRequested) {
+        LaunchedEffect(restack) {
+            snapshotFlow {
+                    if (isLeavingForShadeOrGone(layoutState.transitionState)) {
+                        0f
+                    } else {
+                        restack.value.coerceIn(0f, 1f)
+                    }
+                }
+                .collect { LockscreenStack.restack = it }
+        }
+        LaunchedEffect(expanded, collapseRequested, leavingForShadeOrGone) {
             when {
+                leavingForShadeOrGone -> {
+                    fadeInFolded = false
+                    restack.snapTo(0f)
+                    LockscreenStack.reset()
+                }
                 expanded && !collapseRequested -> {
                     pull = 0f
                     // Like iOS, the cards unfold from the folded card: it shows at once, the
                     // others spread out from behind it.
+                    LockscreenStack.alpha.value = 1f
                     LockscreenStack.restackFade = 1f
                     restack.snapTo(1f)
-                    expansion.snapTo(1f)
                     restack.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 380f))
                     LockscreenStack.restackLift = 0f
                 }
@@ -146,11 +167,10 @@ constructor(
                     LockscreenStack.collapse()
                 }
                 else -> {
-                    expansion.snapTo(0f)
                     LockscreenStack.restackLift = 0f
                     LockscreenStack.clockCover = 0f
                     LockscreenStack.coverScroll = 0f
-                    if (fadeInFolded) {
+                    if (fadeInFolded && !isLeavingForShadeOrGone(layoutState.transitionState)) {
                         fadeInFolded = false
                         // Hand over to the folded stack: the cards ease from where they were
                         // drawn collapsed into its layout as it settles, and its pill fades in.
@@ -158,6 +178,8 @@ constructor(
                             0f,
                             tween(HandOffMillis, easing = FastOutSlowInEasing),
                         )
+                    } else {
+                        fadeInFolded = false
                     }
                     restack.snapTo(0f)
                     LockscreenStack.restack = 0f
@@ -165,14 +187,21 @@ constructor(
                 }
             }
         }
-        LaunchedEffect(expansion) {
+        LaunchedEffect(expanded) {
+            if (!expanded) {
+                LockscreenStack.alpha.value = 1f
+                return@LaunchedEffect
+            }
             snapshotFlow {
-                    // The pull dims the list; as it restacks it comes back to full, so the
-                    // folded card takes over at full strength.
-                    expansion.value.coerceIn(0f, 1f) *
-                        (1f -
+                    if (isLeavingForShadeOrGone(layoutState.transitionState)) {
+                        1f
+                    } else {
+                        // The pull dims the list; as it restacks it comes back to full, so the
+                        // folded card takes over at full strength.
+                        1f -
                             (pull / foldDistance * PullFade).coerceIn(0f, MaxPullFade) *
-                                (1f - restack.value.coerceIn(0f, 1f)))
+                                (1f - restack.value.coerceIn(0f, 1f))
+                    }
                 }
                 .collect { alpha ->
                     if (LockscreenStack.expanded.value) {
@@ -180,25 +209,51 @@ constructor(
                     }
                 }
         }
-        if (!expanded) return
+        if (!expanded || leavingForShadeOrGone) return
 
         // The stack's space and column are measured folded: rotating folds the list back.
         val orientation = LocalConfiguration.current.orientation
         val openedIn = remember { orientation }
-        LaunchedEffect(orientation) { if (orientation != openedIn) LockscreenStack.collapse() }
+        LaunchedEffect(orientation) { if (orientation != openedIn) LockscreenStack.reset() }
         val foldVelocity = with(density) { FoldVelocity.toPx() }
         val scope = rememberCoroutineScope()
         // A fresh scroll position each time the list opens: it starts at its top, under the clock.
         val scrollState = remember { ScrollState(0) }
         val clockFade = with(density) { ClockFade.toPx() }
-        LaunchedEffect(scrollState) {
+        val context = LocalContext.current
+        val statusBar = with(density) { SystemBarUtils.getStatusBarHeight(context).toDp() } + TopGap
+        // Where the folded stack starts: below the media player when it shows.
+        val foldedTop =
+            with(density) {
+                val stackTop =
+                    listOf(LockscreenStack.stackAreaTop, LockscreenStack.stackTop)
+                        .filterNot { it.isNaN() }
+                        .maxOrNull()
+                if (stackTop == null) statusBar else maxOf(statusBar, stackTop.toDp())
+            }
+        val foldedTopPx = with(density) { foldedTop.toPx() }
+        var stackTopInWindow by remember { mutableFloatStateOf(Float.NaN) }
+        LaunchedEffect(scrollState, foldedTopPx) {
             snapshotFlow {
+                    if (isLeavingForShadeOrGone(layoutState.transitionState)) {
+                        return@snapshotFlow Pair(0f, 0f)
+                    }
                     // The clock region moves up with the list and fades as it goes; it comes back
-                    // down as the list folds.
+                    // down as the list folds. Also count upward displacement when a tall list rises
+                    // above foldedTop to stay clear of the UDFPS sensor.
                     val open = 1f - restack.value.coerceIn(0f, 1f)
+                    val liftedOverClock =
+                        if (stackTopInWindow.isNaN()) {
+                            scrollState.value.toFloat()
+                        } else {
+                            maxOf(
+                                scrollState.value.toFloat(),
+                                (foldedTopPx - (stackTopInWindow - pull)).coerceAtLeast(0f),
+                            )
+                        }
                     Pair(
-                        (scrollState.value / clockFade).coerceIn(0f, 1f) * open,
-                        scrollState.value * open,
+                        (liftedOverClock / clockFade).coerceIn(0f, 1f) * open,
+                        liftedOverClock * open,
                     )
                 }
                 .collect { (cover, scroll) ->
@@ -273,33 +328,32 @@ constructor(
             rememberViewModel("LockscreenExpandedStack") {
                 placeholderViewModelFactory.create(Scenes.Lockscreen)
             }
-        // The NSSL is clipped to the whole window, re-sent every frame: the list scrolls up under
-        // the status bar and its cards' window blur needs no clip of its own. The scroll panel's
-        // own scrim reports null whenever it is unplaced during a relayout.
-        var windowBounds by remember { mutableStateOf<ShadeScrimBounds?>(null) }
-        LaunchedEffect(placeholderViewModel) {
-            try {
-                while (true) {
-                    withFrameNanos {}
-                    windowBounds?.let(placeholderViewModel::onScrimBoundsChanged)
+        // Clip the NSSL to the viewport above the UDFPS sensor / shortcuts only while idle on
+        // Lockscreen, and only clear bounds on dispose if they still belong to us so we never
+        // overwrite or clear ShadeScene's scrim bounds during Lockscreen -> Shade transitions.
+        var clipBounds by remember { mutableStateOf<ShadeScrimBounds?>(null) }
+        val lastAppliedBounds = remember { arrayOfNulls<ShadeScrimBounds>(1) }
+        val transitionState = layoutState.transitionState
+        val ownsScrimBounds =
+            transitionState is TransitionState.Idle &&
+                transitionState.currentScene == Scenes.Lockscreen &&
+                transitionState.currentOverlays.isEmpty()
+        LaunchedEffect(placeholderViewModel, clipBounds, ownsScrimBounds) {
+            if (ownsScrimBounds) {
+                clipBounds?.let { bounds ->
+                    lastAppliedBounds[0] = bounds
+                    placeholderViewModel.onScrimBoundsChanged(bounds)
                 }
-            } finally {
-                placeholderViewModel.onScrimBoundsChanged(null)
             }
         }
-        val context = LocalContext.current
-        // The list rests in the space the folded stack has under the clock and scrolls up over it,
-        // as far as the top of the screen.
-        val restingTop =
-            with(density) {
-                val statusBar = SystemBarUtils.getStatusBarHeight(context).toDp() + TopGap
-                // Where the folded stack starts: below the media player when it shows.
-                val stackTop =
-                    listOf(LockscreenStack.stackAreaTop, LockscreenStack.stackTop)
-                        .filterNot { it.isNaN() }
-                        .maxOrNull()
-                if (stackTop == null) statusBar else maxOf(statusBar, stackTop.toDp())
+        DisposableEffect(placeholderViewModel) {
+            onDispose {
+                lastAppliedBounds[0]?.let { bounds ->
+                    placeholderViewModel.clearScrimBoundsIfMatching(bounds)
+                    lastAppliedBounds[0] = null
+                }
             }
+        }
         // The folded stack's column, so the list stays inside the stack's view.
         val columnLeft =
             LockscreenStack.stackAreaLeft.let { if (it.isNaN()) 0 else it.roundToInt() }
@@ -307,62 +361,100 @@ constructor(
             LockscreenStack.stackAreaWidth.let {
                 if (it.isNaN() || it <= 0f) null else with(density) { it.toDp() }
             }
-        val bottomSpace =
+        val affordanceBottomSpace =
             dimensionResource(R.dimen.keyguard_affordance_vertical_offset) +
                 dimensionResource(R.dimen.keyguard_affordance_fixed_height) +
                 Gap
-        Box(
-            modifier
-                .fillMaxSize()
-                .onGloballyPositioned {
-                    val bounds = it.boundsInWindow()
-                    windowBounds =
-                        ShadeScrimBounds(
-                            left = bounds.left,
-                            top = bounds.top,
-                            right = bounds.right,
-                            bottom = bounds.bottom,
-                        )
+        val cutoutBottom = with(density) { WindowInsets.displayCutout.getBottom(density).toDp() }
+        val lockIconTop = LockscreenStack.lockIconTop
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            val windowHeightPx = constraints.maxHeight.toFloat()
+            val udfpsBottomSpace =
+                if (!lockIconTop.isNaN() && lockIconTop > windowHeightPx * 0.4f) {
+                    with(density) { (windowHeightPx - lockIconTop).coerceAtLeast(0f).toDp() } + Gap
+                } else {
+                    0.dp
                 }
-                // Tapping anywhere around the list folds it back.
-                .clickable(
-                    interactionSource = null,
-                    indication = null,
-                    onClick = LockscreenStack::requestCollapse,
-                )
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
-                .padding(bottom = bottomSpace)
-        ) {
-            ScrollingNotificationPanel(
-                tag = "LockscreenExpanded",
-                shadeSession = session,
-                stackScrollView = stackScrollView.get(),
-                viewModel = placeholderViewModel,
-                notificationRulesParentViewModel = null,
-                jankMonitor = jankMonitor,
-                shouldPunchHoleBehindScrim = false,
-                isTransparencyEnabled = false,
-                stackTopPadding = 0.dp,
-                stackBottomPadding = { 0.dp },
-                shouldIncludeHeadsUpSpace = false,
-                shouldDrawScrimBackground = false,
-                contentScrollState = scrollState,
-                // The space above the list scrolls with it, so the list can be dragged wherever
-                // its cards are, also once they have scrolled up over the clock.
-                aboveNotifications = { Spacer(Modifier.height(restingTop)) },
-                onEmptySpaceClick = LockscreenStack::requestCollapse,
-                modifier =
-                    Modifier.align(Alignment.BottomStart)
-                        .then(
-                            if (columnWidth != null) Modifier.width(columnWidth)
-                            else Modifier.fillMaxWidth()
+            val bottomSpace = maxOf(affordanceBottomSpace + cutoutBottom, udfpsBottomSpace)
+            val viewportHeight = (maxHeight - bottomSpace).coerceAtLeast(0.dp)
+            // Keep enough visible space above the UDFPS sensor / shortcuts when expanded while
+            // staying at foldedTop whenever there is already room.
+            val restingTop = minOf(foldedTop, maxOf(statusBar, viewportHeight - ExpandedMinVisible))
+            Box(
+                Modifier.fillMaxWidth()
+                    .height(viewportHeight)
+                    .align(Alignment.TopStart)
+                    .onGloballyPositioned {
+                        val bounds = it.boundsInWindow()
+                        clipBounds =
+                            ShadeScrimBounds(
+                                left = bounds.left,
+                                top = bounds.top,
+                                right = bounds.right,
+                                bottom = bounds.bottom,
+                            )
+                    }
+                    // Tapping anywhere around the list (above UDFPS / shortcuts) folds it back,
+                    // while leaving the UDFPS sensor and bottom shortcuts touchable underneath.
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = LockscreenStack::requestCollapse,
+                    )
+            ) {
+                ScrollingNotificationPanel(
+                    tag = "LockscreenExpanded",
+                    shadeSession = session,
+                    stackScrollView = stackScrollView.get(),
+                    viewModel = placeholderViewModel,
+                    notificationRulesParentViewModel = null,
+                    jankMonitor = jankMonitor,
+                    shouldPunchHoleBehindScrim = false,
+                    isTransparencyEnabled = false,
+                    stackTopPadding = 0.dp,
+                    stackBottomPadding = { 0.dp },
+                    shouldIncludeHeadsUpSpace = false,
+                    shouldDrawScrimBackground = false,
+                    shouldReportScrimBounds = false,
+                    contentScrollState = scrollState,
+                    // The space above the list scrolls with it, so the list can be dragged wherever
+                    // its cards are, also once they have scrolled up over the clock.
+                    aboveNotifications = {
+                        Spacer(
+                            Modifier.height(restingTop).onGloballyPositioned { coordinates ->
+                                stackTopInWindow =
+                                    coordinates.positionInWindow().y + coordinates.size.height
+                            }
                         )
-                        // A layout offset, so the NSSL follows the placeholder as it moves.
-                        .offset { IntOffset(columnLeft, pull.roundToInt()) }
-                        .nestedScroll(pullDownToFold),
-            )
+                    },
+                    onEmptySpaceClick = LockscreenStack::requestCollapse,
+                    modifier =
+                        Modifier.align(Alignment.BottomStart)
+                            .then(
+                                if (columnWidth != null) Modifier.width(columnWidth)
+                                else Modifier.fillMaxWidth()
+                            )
+                            // A layout offset, so the NSSL follows the placeholder as it moves.
+                            .offset { IntOffset(columnLeft, pull.roundToInt()) }
+                            .nestedScroll(pullDownToFold),
+                )
+            }
         }
     }
+
+    private fun isLeavingForShadeOrGone(state: TransitionState): Boolean =
+        when (state) {
+            is TransitionState.Idle ->
+                state.currentScene != Scenes.Lockscreen ||
+                    Overlays.NotificationsShade in state.currentOverlays ||
+                    Overlays.QuickSettingsShade in state.currentOverlays
+            is TransitionState.Transition ->
+                state.toContent == Scenes.Shade ||
+                    state.toContent == Scenes.QuickSettings ||
+                    state.toContent == Scenes.Gone ||
+                    state.toContent == Overlays.NotificationsShade ||
+                    state.toContent == Overlays.QuickSettingsShade
+        }
 
     private companion object {
         /** How far the list has to be pulled down from its top to fold on release. */
@@ -377,6 +469,8 @@ constructor(
         val Gap = 16.dp
         /** Clears the lock icon under the status bar. */
         val TopGap = 48.dp
+        /** Minimum visible list height reserved above UDFPS / shortcuts when expanded. */
+        val ExpandedMinVisible = 240.dp
         /** How long the cards stay drawn collapsed while the folded stack lays them out. */
         const val HandOffMillis = 320
         const val StackFadeMillis = 160

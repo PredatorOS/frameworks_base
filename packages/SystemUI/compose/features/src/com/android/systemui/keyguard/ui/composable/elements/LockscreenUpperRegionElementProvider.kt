@@ -187,7 +187,7 @@ constructor(
                     derivedStateOf { (player?.nowBarFraction ?: 0f) >= 0.5f }
                 }
                 // Folding into the now bar takes the expanded stack with it.
-                LaunchedEffect(folded) { if (folded) LockscreenStack.collapse() }
+                LaunchedEffect(folded) { if (folded) LockscreenStack.reset() }
                 val nowBar = player
                 // The stack's own view takes the touches on its cards: it asks here whether a pull
                 // down folds them into the now bar.

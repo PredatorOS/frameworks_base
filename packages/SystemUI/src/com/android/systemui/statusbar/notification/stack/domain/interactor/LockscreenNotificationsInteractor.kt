@@ -103,7 +103,7 @@ constructor(
         // The expanded stack folds back when the screen turns off.
         val constrainedAndAwake =
             combine(isStackConstrained, powerInteractor.isAwake) { constrained, awake ->
-                if (!awake) LockscreenStack.collapse()
+                if (!awake) LockscreenStack.reset()
                 constrained
             }
         return combine(
@@ -123,7 +123,7 @@ constructor(
                             calculateMaxNotifications(availableHeight, useExtraShelfSpace),
                     )
                 } else {
-                    LockscreenStack.collapse()
+                    LockscreenStack.reset()
                     LockscreenDisplayConfig(isOnLockscreen = false, maxNotifications = -1)
                 }
             }
