@@ -10692,6 +10692,10 @@
     <!-- LineageHealth -->
     <protected-broadcast android:name="lineageos.platform.intent.action.CHARGING_CONTROL_CANCEL_ONCE" />
 
+    <!-- PredatorOS Backup & Restore -->
+    <permission android:name="com.predator.permission.PREDATOR_BACKUP"
+        android:protectionLevel="signature|privileged" />
+
     <application android:process="system"
                  android:persistent="true"
                  android:hasCode="false"

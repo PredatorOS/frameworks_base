@@ -894,6 +894,30 @@ public class Installer extends SystemService {
         }
     }
 
+    public void backupAppData(String uuid, String packageName, int userId, int flags,
+            ParcelFileDescriptor outFd) throws InstallerException {
+        if (!checkBeforeRemote()) {
+            throw new InstallerException("installd is isolated");
+        }
+        try {
+            mInstalld.backupAppData(uuid, packageName, userId, flags, outFd);
+        } catch (Exception e) {
+            throw InstallerException.from(e);
+        }
+    }
+
+    public void restoreAppData(String uuid, String packageName, int userId, int appId,
+            String seInfo, int flags, ParcelFileDescriptor inFd) throws InstallerException {
+        if (!checkBeforeRemote()) {
+            throw new InstallerException("installd is isolated");
+        }
+        try {
+            mInstalld.restoreAppData(uuid, packageName, userId, appId, seInfo, flags, inFd);
+        } catch (Exception e) {
+            throw InstallerException.from(e);
+        }
+    }
+
     public static class InstallerException extends Exception {
         public InstallerException(String detailMessage) {
             super(detailMessage);

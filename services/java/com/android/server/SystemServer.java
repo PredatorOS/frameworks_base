@@ -249,6 +249,7 @@ import com.android.server.pm.permission.PermissionMigrationHelperImpl;
 import com.android.server.pm.verify.domain.DomainVerificationService;
 import com.android.server.pocket.PocketBridgeService;
 import com.android.server.pocket.PocketService;
+import com.android.server.predator.PredatorBackupService;
 import com.android.server.policy.AppOpsPolicy;
 import com.android.server.policy.PermissionPolicyService;
 import com.android.server.policy.PhoneWindowManager;
@@ -554,6 +555,7 @@ public final class SystemServer implements Dumpable {
     private DisplayManagerService mDisplayManagerService;
     private PackageManagerService mPackageManagerService;
     private PackageManager mPackageManager;
+    private Installer mInstaller;
     private EntropyMixer mEntropyMixer;
     private DataLoaderManagerService mDataLoaderManagerService;
     private long mIncrementalServiceHandle = 0;
@@ -1270,6 +1272,7 @@ public final class SystemServer implements Dumpable {
         // permissions.  We need this to complete before we initialize other services.
         t.traceBegin("StartInstaller");
         Installer installer = mSystemServiceManager.startService(Installer.class);
+        mInstaller = installer;
         t.traceEnd();
 
         // In some cases after launching an app we need to access device identifiers,
@@ -3058,6 +3061,10 @@ public final class SystemServer implements Dumpable {
                 mSystemServiceManager.startService(PocketBridgeService.class);
                 t.traceEnd();
             }
+
+            t.traceBegin("StartPredatorBackupService");
+            mSystemServiceManager.startService(new PredatorBackupService(context, mInstaller));
+            t.traceEnd();
 
             t.traceBegin("StartPeopleService");
             mSystemServiceManager.startService(PeopleService.class);
