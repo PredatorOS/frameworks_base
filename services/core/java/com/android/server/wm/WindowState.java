@@ -5529,14 +5529,6 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
             // up-to-date and thus can't be relied on.
             return;
         }
-        if (!mSurfacePlacementNeeded && !mIsChildWindow && mXOffset == 0 && mYOffset == 0
-                && mWallpaperScale == 1f && mSurfaceTranslationY == 0
-                && mWindowFrames.mRelFrame.top == mWindowFrames.mLastRelFrame.top
-                && mWindowFrames.mRelFrame.left == mWindowFrames.mLastRelFrame.left
-                && mLastSurfaceInsets.equals(mAttrs.surfaceInsets)
-                && mLastSurfacePosition.equals(mSurfacePosition)) {
-            return;
-        }
 
         mSurfacePlacementNeeded = false;
         transformFrameToSurfacePosition(mWindowFrames.mFrame.left, mWindowFrames.mFrame.top,

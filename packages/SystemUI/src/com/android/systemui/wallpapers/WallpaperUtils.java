@@ -39,15 +39,22 @@ public class WallpaperUtils {
 
     public static Bitmap resizeAndCompress(Bitmap bitmap, Context context) {
         DisplayMetrics displayMetrics = new DisplayMetrics();
-        context.getDisplay().getMetrics(displayMetrics);
-        int screenWidth = displayMetrics.widthPixels;
-        int screenHeight = displayMetrics.heightPixels;
-        float maxScale = 1.10f;
-        int targetWidth = Math.round(screenWidth * maxScale);
-        int targetHeight = Math.round(screenHeight * maxScale);
-        if (bitmap.getWidth() == targetWidth && bitmap.getHeight() == targetHeight) {
+        context.getDisplay().getRealMetrics(displayMetrics);
+        int maxTargetWidth = Math.round(displayMetrics.widthPixels * 1.20f);
+        int maxTargetHeight = Math.round(displayMetrics.heightPixels * 1.20f);
+        int bw = bitmap.getWidth();
+        int bh = bitmap.getHeight();
+        if (bw <= 0 || bh <= 0) {
             return bitmap;
         }
+        float scale = Math.min(1f, Math.min(
+                (float) maxTargetWidth / bw,
+                (float) maxTargetHeight / bh));
+        if (scale >= 1f) {
+            return bitmap;
+        }
+        int targetWidth = Math.max(1, Math.round(bw * scale));
+        int targetHeight = Math.max(1, Math.round(bh * scale));
         return Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true);
     }
 
