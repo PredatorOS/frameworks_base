@@ -634,12 +634,96 @@ public class SettingsProvider extends ContentProvider {
                                 Context.DEVICE_ID_DEFAULT, null)));
                 return result;
             }
+            case "PREDATOR_GET_SSAID" -> {
+                return handlePredatorGetSsaid(args);
+            }
+            case "PREDATOR_SET_SSAID" -> {
+                return handlePredatorSetSsaid(args);
+            }
             default -> {
                 Slog.w(LOG_TAG, "call() with invalid method: " + method);
             }
         }
 
         return null;
+    }
+
+    private Bundle handlePredatorGetSsaid(Bundle args) {
+        if (Binder.getCallingUid() != Process.SYSTEM_UID) {
+            throw new SecurityException("Only system_server may query package SSAID");
+        }
+        if (args == null) {
+            return NULL_SETTING_BUNDLE;
+        }
+        final String packageName = args.getString("package");
+        final int userId = args.getInt("user_id", UserHandle.USER_SYSTEM);
+        if (packageName == null || packageName.isEmpty()) {
+            return NULL_SETTING_BUNDLE;
+        }
+        final ApplicationInfo ai;
+        final long token = Binder.clearCallingIdentity();
+        try {
+            ai = mPackageManager.getApplicationInfo(packageName, 0, userId);
+        } catch (RemoteException e) {
+            return NULL_SETTING_BUNDLE;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+        if (ai == null) {
+            return NULL_SETTING_BUNDLE;
+        }
+        final String key = Integer.toString(ai.uid);
+        synchronized (mLock) {
+            final Setting ssaid = mSettingsRegistry.getSettingLocked(
+                    SETTINGS_TYPE_SSAID, userId, Context.DEVICE_ID_DEFAULT, key);
+            if (ssaid == null || ssaid.isNull() || ssaid.getValue() == null) {
+                return NULL_SETTING_BUNDLE;
+            }
+            return Bundle.forPair(Settings.NameValueTable.VALUE, ssaid.getValue());
+        }
+    }
+
+    private Bundle handlePredatorSetSsaid(Bundle args) {
+        if (Binder.getCallingUid() != Process.SYSTEM_UID) {
+            throw new SecurityException("Only system_server may update package SSAID");
+        }
+        final Bundle result = new Bundle();
+        result.putBoolean("success", false);
+        if (args == null) {
+            return result;
+        }
+        final String packageName = args.getString("package");
+        final String value = args.getString("value");
+        final int userId = args.getInt("user_id", UserHandle.USER_SYSTEM);
+        if (packageName == null || packageName.isEmpty() || value == null
+                || !value.matches("^[0-9a-f]{16}$")) {
+            return result;
+        }
+        final ApplicationInfo ai;
+        final long token = Binder.clearCallingIdentity();
+        try {
+            ai = mPackageManager.getApplicationInfo(packageName, 0, userId);
+        } catch (RemoteException e) {
+            return result;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+        if (ai == null) {
+            return result;
+        }
+        final String key = Integer.toString(ai.uid);
+        synchronized (mLock) {
+            final long ssaidKey = makeKey(SETTINGS_TYPE_SSAID, userId, Context.DEVICE_ID_DEFAULT);
+            final SettingsState ssaidSettings =
+                    mSettingsRegistry.getOrCreateSettingsStateLocked(ssaidKey);
+            if (ssaidSettings == null) {
+                return result;
+            }
+            final boolean ok = ssaidSettings.insertSettingLocked(
+                    key, value, null, true, packageName);
+            result.putBoolean("success", ok);
+            return result;
+        }
     }
 
     private String getSpoofedValue(String name) {
